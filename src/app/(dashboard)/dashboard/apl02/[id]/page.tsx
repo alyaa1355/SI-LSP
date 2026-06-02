@@ -64,6 +64,13 @@ export default function APL02Page() {
           return;
         }
 
+        // Validasi keamanan: Pastikan APL-01 sudah diselesaikan
+        if (!data.apl01) {
+          alert("Anda harus melengkapi Formulir APL-01 terlebih dahulu.");
+          router.push(`/dashboard/apl01/${assessmentId}`);
+          return;
+        }
+
         // 2. Ambil judul skema
         const schemeSnap = await getDoc(doc(db, "schemes", data.schemeId));
         if (schemeSnap.exists()) {

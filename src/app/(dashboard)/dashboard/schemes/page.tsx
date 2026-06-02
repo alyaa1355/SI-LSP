@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
-import { collection, getDocs, addDoc, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { collection, getDocs, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import Link from "next/link";
 
@@ -80,12 +80,35 @@ export default function SchemesPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm("Hapus skema ini? Semua unit di dalamnya mungkin akan kehilangan referensi induknya.")) return;
+    // 1. Berikan peringatan yang lebih jelas kepada Admin
+    if (!window.confirm("Hapus skema ini? Peringatan: Semua Gelombang (Batch) ujian yang terkait dengan skema ini juga akan terhapus secara permanen.")) {
+      return;
+    }
+
     try {
+      // 2. Hapus dokumen Skema utama terlebih dahulu
       await deleteDoc(doc(db, "schemes", id));
+
+      // 3. QA FIX: Cascade Delete untuk Gelombang (Batches) terkait
+      // Cari semua batch yang memiliki schemeId sama dengan id skema yang baru dihapus
+      const qBatches = query(collection(db, "batches"), where("schemeId", "==", id));
+      const batchSnap = await getDocs(qBatches);
+
+      // Siapkan array berisi sekumpulan perintah hapus (Promises)
+      const deletePromises = batchSnap.docs.map((batchDoc) => 
+        deleteDoc(doc(db, "batches", batchDoc.id))
+      );
+
+      // Eksekusi semua perintah hapus secara bersamaan
+      await Promise.all(deletePromises);
+
+      // 4. Segarkan tabel setelah semua proses selesai
       fetchData();
+      alert("Skema beserta seluruh gelombang yang terkait berhasil dihapus!");
+
     } catch (error) {
-      console.error("Error deleting scheme:", error);
+      console.error("Error menghapus skema dan relasinya:", error);
+      alert("Terjadi kesalahan saat menghapus data.");
     }
   };
 
