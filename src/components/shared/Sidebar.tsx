@@ -41,7 +41,7 @@ export default function Sidebar({ user }: SidebarProps) {
   return (
     <div className="flex h-full w-64 flex-col border-r bg-card shadow-sm hidden md:flex">
       <div className="flex h-16 items-center px-6 border-b">
-        <span className="text-xl font-bold text-primary tracking-tight">LSP-PRO</span>
+        <span className="text-xl font-bold text-primary tracking-tight">Certify</span>
       </div>
       <nav className="flex-1 space-y-1 px-4 py-6 overflow-y-auto">
         {currentMenu.map((item) => {
