@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { collection, getDocs, doc, updateDoc, query, where, addDoc } from "firebase/firestore";
+import { collection, getDocs, doc, updateDoc, addDoc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
 
@@ -25,6 +25,7 @@ interface AssessmentData {
   examDate?: string;
   method?: string;
   assessorName?: string;
+  createdAt?: any;
 }
 
 export default function SchedulesPage() {
@@ -39,66 +40,91 @@ export default function SchedulesPage() {
   const [selectedAssessment, setSelectedAssessment] = useState<AssessmentData | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const fetchData = async () => {
-    setIsLoading(true);
-    try {
-      // 1. Ambil semua data pendukung untuk relasi
-      const usersSnap = await getDocs(collection(db, "users"));
-      const usersList = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-      const schemesSnap = await getDocs(collection(db, "schemes"));
-      const schemesList = schemesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-      const batchesSnap = await getDocs(collection(db, "batches"));
-      const batchesList = batchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-      // 2. Ambil semua Assessment yang bukan pra_asesmen
-      const assessSnap = await getDocs(collection(db, "assessments"));
-      let assessList: AssessmentData[] = [];
-
-      for (const d of assessSnap.docs) {
-        const data = d.data();
-        
-        if (data.status !== "pra_asesmen") {
-          // Relasi Data
-          const asesiUser = usersList.find(u => u.id === data.asesiId);
-          const schemeData = schemesList.find(s => s.id === data.schemeId);
-          const batchData = batchesList.find(b => b.id === data.batchId);
-          
-          let assessorName = "Asesor Tidak Ditemukan";
-          if (batchData && (batchData as any).assessorId) {
-            const assessorUser = usersList.find(u => u.id === (batchData as any).assessorId);
-            if (assessorUser) assessorName = (assessorUser as any).name;
-          }
-
-          assessList.push({
-            id: d.id,
-            asesiId: data.asesiId,
-            schemeId: data.schemeId,
-            batchId: data.batchId,
-            status: data.status,
-            asesiName: asesiUser ? (asesiUser as any).name : "Asesi Tidak Diketahui",
-            schemeTitle: schemeData ? (schemeData as any).title : "Skema Terhapus",
-            batchName: batchData ? (batchData as any).batchName : "Gelombang Terhapus",
-            examDate: batchData ? (batchData as any).examDate : undefined,
-            method: batchData ? (batchData as any).method : undefined,
-            assessorName: assessorName,
-          });
-        }
-      }
-
-      setAssessments(assessList);
-    } catch (error) {
-      console.error("Gagal mengambil data:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (!authLoading) {
-      if (user?.role !== "admin") router.push("/dashboard");
-      else fetchData();
+      if (user?.role !== "admin") {
+        router.push("/dashboard");
+        return;
+      }
+
+      // Mulai proses memuat data Real-Time
+      let unsubscribeAssessments: () => void;
+
+      const setupRealtimeListener = async () => {
+        setIsLoading(true);
+        try {
+          // 1. Ambil data pendukung (Master Data) sekali saja
+          const usersSnap = await getDocs(collection(db, "users"));
+          const usersList = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+          const schemesSnap = await getDocs(collection(db, "schemes"));
+          const schemesList = schemesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+          const batchesSnap = await getDocs(collection(db, "batches"));
+          const batchesList = batchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+          // 2. Pasang Listener REAL-TIME ke koleksi assessments
+          unsubscribeAssessments = onSnapshot(collection(db, "assessments"), (snapshot) => {
+            const assessList: AssessmentData[] = [];
+
+            snapshot.docs.forEach((d) => {
+              const data = d.data();
+              
+              if (data.status !== "pra_asesmen") {
+                // Relasi Data
+                const asesiUser = usersList.find(u => u.id === data.asesiId);
+                const schemeData = schemesList.find(s => s.id === data.schemeId);
+                const batchData = batchesList.find(b => b.id === data.batchId);
+                
+                let assessorName = "Asesor Tidak Ditemukan";
+                if (batchData && (batchData as any).assessorId) {
+                  const assessorUser = usersList.find(u => u.id === (batchData as any).assessorId);
+                  if (assessorUser) assessorName = (assessorUser as any).name;
+                }
+
+                assessList.push({
+                  id: d.id,
+                  asesiId: data.asesiId,
+                  schemeId: data.schemeId,
+                  batchId: data.batchId,
+                  status: data.status,
+                  asesiName: asesiUser ? (asesiUser as any).name : "Asesi Tidak Diketahui",
+                  schemeTitle: schemeData ? (schemeData as any).title : "Skema Terhapus",
+                  batchName: batchData ? (batchData as any).batchName : "Gelombang Terhapus",
+                  examDate: batchData ? (batchData as any).examDate : undefined,
+                  method: batchData ? (batchData as any).method : undefined,
+                  assessorName: assessorName,
+                  createdAt: data.createdAt,
+                });
+              }
+            });
+
+            // Urutkan data dari yang paling baru
+            assessList.sort((a, b) => {
+              const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+              const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+              return timeB - timeA;
+            });
+
+            setAssessments(assessList);
+            setIsLoading(false); // Matikan loading setelah data pertama kali masuk
+          }, (error) => {
+            console.error("Gagal mendengarkan data assessments:", error);
+            setIsLoading(false);
+          });
+
+        } catch (error) {
+          console.error("Gagal menyiapkan data Master:", error);
+          setIsLoading(false);
+        }
+      };
+
+      setupRealtimeListener();
+
+      // Bersihkan listener saat Admin berpindah halaman
+      return () => {
+        if (unsubscribeAssessments) unsubscribeAssessments();
+      };
     }
   }, [user, authLoading, router]);
 
@@ -112,7 +138,7 @@ export default function SchedulesPage() {
 
     setIsSubmitting(true);
     try {
-      // 1. Update status menjadi dijadwalkan (Data jadwal & asesor sudah menempel di batch)
+      // 1. Update status menjadi dijadwalkan
       await updateDoc(doc(db, "assessments", selectedAssessment.id), {
         status: "dijadwalkan",
         updatedAt: new Date(),
@@ -122,14 +148,14 @@ export default function SchedulesPage() {
       await addDoc(collection(db, "notifications"), {
         userId: selectedAssessment.asesiId,
         title: "✅ Berkas Pendaftaran Diverifikasi",
-        message: `Selamat! Berkas sertifikasi Anda untuk skema "${selectedAssessment.schemeTitle}" pada gelombang ${selectedAssessment.batchName} telah divalidasi. Jadwal ujian Anda telah aktif, silakan periksa rinciannya di Dasbor.`,
+        message: `Selamat! Berkas sertifikasi Anda untuk skema "${selectedAssessment.schemeTitle}" pada gelombang ${selectedAssessment.batchName} telah divalidasi. Jadwal ujian Anda telah aktif.`,
         isRead: false,
         createdAt: new Date(),
       });
 
       alert("Berkas berhasil diverifikasi & Notifikasi terkirim!");
       setIsDialogOpen(false);
-      fetchData();
+      // TIDAK PERLU MEMANGGIL fetchData() LAGI! onSnapshot akan memuat ulangnya secara otomatis!
     } catch (error) {
       console.error("Gagal memverifikasi:", error);
       alert("Terjadi kesalahan.");
@@ -145,9 +171,9 @@ export default function SchedulesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Verifikasi Pendaftar</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Verifikasi Pendaftar (Real-Time)</h1>
         <p className="text-muted-foreground mt-1">
-          Validasi berkas Asesi yang masuk dan aktifkan jadwal ujian mereka sesuai Gelombang yang dipilih.
+          Halaman ini memantau pendaftar secara langsung. Anda tidak perlu memuat ulang halaman.
         </p>
       </div>
 
@@ -164,20 +190,23 @@ export default function SchedulesPage() {
           <TableBody>
             {assessments.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
-                  Belum ada pendaftaran yang masuk antrean verifikasi.
+                <TableCell colSpan={4} className="h-24 text-center text-muted-foreground flex flex-col items-center justify-center">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Mendengarkan data pendaftar baru...
+                  </div>
                 </TableCell>
               </TableRow>
             ) : (
               assessments.map((item) => (
-                <TableRow key={item.id}>
+                <TableRow key={item.id} className="transition-all hover:bg-muted/50">
                   <TableCell className="font-medium">{item.asesiName}</TableCell>
                   <TableCell>
                     <div className="font-medium">{item.schemeTitle}</div>
                     <div className="text-xs text-muted-foreground">{item.batchName}</div>
                   </TableCell>
                   <TableCell>
-                    {item.status === "menunggu_verifikasi" && <Badge className="bg-blue-500">Menunggu Verifikasi</Badge>}
+                    {item.status === "menunggu_verifikasi" && <Badge className="bg-blue-500 animate-pulse">Menunggu Verifikasi</Badge>}
                     {item.status === "dijadwalkan" && <Badge className="bg-purple-500">Tervalidasi / Siap Ujian</Badge>}
                     {item.status === "selesai" && <Badge className="bg-green-500">Selesai / Lulus</Badge>}
                   </TableCell>

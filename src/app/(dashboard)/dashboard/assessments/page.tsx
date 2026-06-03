@@ -2,91 +2,87 @@
 
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { collection, query, where, getDocs, doc, updateDoc, addDoc } from "firebase/firestore";
+import { collection, getDocs, doc, updateDoc, query, where, addDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
-// Import UI
+// Import UI Komponen
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Loader2, ClipboardEdit, CheckCircle2, XCircle } from "lucide-react";
+import { Loader2, FileSignature, CheckCircle, XCircle, User } from "lucide-react";
 
-interface AssessmentAssignment {
+interface AssessmentData {
   id: string;
   asesiId: string;
   schemeId: string;
   status: string;
-  scheduleDate?: string;
+  finalResult?: string;
   asesiName?: string;
   schemeTitle?: string;
-  finalResult?: string;
-  notes?: string;
+  batchName?: string;
 }
 
 export default function AssessorAssessmentsPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
 
-  const [assignments, setAssignments] = useState<AssessmentAssignment[]>([]);
+  const [assessments, setAssessments] = useState<AssessmentData[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // State untuk Form Penilaian
+  // State untuk Modal Penilaian
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<AssessmentAssignment | null>(null);
+  const [selectedAssessment, setSelectedAssessment] = useState<AssessmentData | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
-  const [finalResult, setFinalResult] = useState<"Kompeten" | "Belum Kompeten" | "">("");
-  const [notes, setNotes] = useState("");
 
-  const fetchAssignments = async () => {
+  const fetchData = async () => {
+    if (!user) return;
     setIsLoading(true);
+
     try {
-      // 1. Ambil data assessment khusus untuk Asesor yang sedang login
-      const q = query(
-        collection(db, "assessments"), 
-        where("assessorId", "==", user?.uid)
-      );
-      const snapshot = await getDocs(q);
+      // 1. Ambil data pendukung untuk mendapatkan nama
+      const usersSnap = await getDocs(collection(db, "users"));
+      const usersList = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      const schemesSnap = await getDocs(collection(db, "schemes"));
+      const schemesList = schemesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      const batchesSnap = await getDocs(collection(db, "batches"));
+      const batchesList = batchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      // 2. Ambil Pendaftaran yang DITUGASKAN KE ASESOR INI
+      const qAssess = query(collection(db, "assessments"), where("assessorId", "==", user.uid));
+      const assessSnap = await getDocs(qAssess);
       
-      let list: AssessmentAssignment[] = [];
+      const assessList: AssessmentData[] = [];
 
-      for (const d of snapshot.docs) {
+      assessSnap.docs.forEach((d) => {
         const data = d.data();
-        let asesiName = "Memuat...";
-        let schemeTitle = "Memuat...";
+        
+        // Asesor hanya menilai yang statusnya "dijadwalkan" atau sudah "selesai"
+        if (data.status === "dijadwalkan" || data.status === "selesai") {
+          const asesiUser = usersList.find(u => u.id === data.asesiId);
+          const schemeData = schemesList.find(s => s.id === data.schemeId);
+          const batchData = batchesList.find(b => b.id === data.batchId);
 
-        list.push({
-          id: d.id,
-          ...data,
-          asesiName,
-          schemeTitle,
-        } as AssessmentAssignment);
-      }
-
-      // 2. Tarik nama Asesi dan nama Skema
-      for (let i = 0; i < list.length; i++) {
-        const userSnap = await getDocs(query(collection(db, "users"), where("__name__", "==", list[i].asesiId)));
-        if (!userSnap.empty) list[i].asesiName = userSnap.docs[0].data().name;
-
-        const schemeSnap = await getDocs(query(collection(db, "schemes"), where("__name__", "==", list[i].schemeId)));
-        if (!schemeSnap.empty) list[i].schemeTitle = schemeSnap.docs[0].data().title;
-      }
-
-      // Urutkan: yang belum dinilai (dijadwalkan) di atas, yang selesai di bawah
-      list.sort((a, b) => {
-        if (a.status === "dijadwalkan" && b.status === "selesai") return -1;
-        if (a.status === "selesai" && b.status === "dijadwalkan") return 1;
-        return 0;
+          assessList.push({
+            id: d.id,
+            asesiId: data.asesiId,
+            schemeId: data.schemeId,
+            status: data.status,
+            finalResult: data.finalResult,
+            asesiName: asesiUser ? (asesiUser as any).name : "Asesi Tidak Diketahui",
+            schemeTitle: schemeData ? (schemeData as any).title : "Skema Terhapus",
+            batchName: batchData ? (batchData as any).batchName : "Gelombang Terhapus",
+          });
+        }
       });
 
-      setAssignments(list);
+      setAssessments(assessList);
     } catch (error) {
-      console.error("Gagal mengambil tugas asesor:", error);
+      console.error("Gagal mengambil data penilaian:", error);
     } finally {
       setIsLoading(false);
     }
@@ -95,62 +91,49 @@ export default function AssessorAssessmentsPage() {
   useEffect(() => {
     if (!authLoading) {
       if (user?.role !== "asesor") router.push("/dashboard");
-      else fetchAssignments();
+      else fetchData();
     }
   }, [user, authLoading, router]);
 
-  const openGradingDialog = (item: AssessmentAssignment) => {
-    setSelectedItem(item);
-    setFinalResult((item.finalResult as any) || "");
-    setNotes(item.notes || "");
+  const openGradingDialog = (assessment: AssessmentData) => {
+    setSelectedAssessment(assessment);
     setIsDialogOpen(true);
   };
 
-  const handleSaveGrading = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedItem || !finalResult) {
-      alert("Harap pilih hasil keputusan (Kompeten / Belum Kompeten).");
-      return;
-    }
+  // Fungsi untuk menyimpan hasil penilaian
+  const handleGrade = async (result: "Kompeten" | "Belum Kompeten") => {
+    if (!selectedAssessment) return;
+
+    const confirmMessage = `Apakah Anda yakin ingin memberikan nilai "${result}" kepada ${selectedAssessment.asesiName}? Keputusan ini bersifat final.`;
+    if (!window.confirm(confirmMessage)) return;
 
     setIsSubmitting(true);
     try {
-      await updateDoc(doc(db, "assessments", selectedItem.id), {
-        finalResult: finalResult,
-        notes: notes,
-        status: "selesai", // Status diubah menjadi selesai
+      // 1. Update status dan hasil akhir di Firestore
+      await updateDoc(doc(db, "assessments", selectedAssessment.id), {
+        status: "selesai",
+        finalResult: result,
         updatedAt: new Date(),
       });
 
-      // 2. TAMBAHAN REVISI: Picu Notifikasi Real-time ke Asesi!
+      // 2. Kirim Notifikasi ke Asesi
       await addDoc(collection(db, "notifications"), {
-        userId: selectedItem.asesiId, // Dikirim ke ID Asesi terkait
-        title: finalResult === "Kompeten" ? "🎉 Selamat! Anda Dinyatakan Kompeten" : "⚠️ Hasil Penilaian Sertifikasi",
-        message: finalResult === "Kompeten" 
-          ? `Selamat! Anda dinyatakan LULUS (Kompeten) pada skema ${selectedItem.schemeTitle}. E-Certificate Anda kini sudah terbit dan dapat diunduh di tab Sertifikat Saya. Catatan Asesor: ${notes || '-'}`
-          : `Hasil penilaian untuk skema ${selectedItem.schemeTitle} dinyatakan Belum Kompeten. Silakan hubungi Admin LSP untuk remedial. Catatan Asesor: ${notes || '-'}`,
+        userId: selectedAssessment.asesiId,
+        title: "📄 Hasil Penilaian Sertifikasi",
+        message: `Ujian sertifikasi Anda untuk skema "${selectedAssessment.schemeTitle}" telah dinilai. Hasil akhir Anda adalah: ${result.toUpperCase()}.`,
         isRead: false,
         createdAt: new Date(),
       });
 
-      alert("Penilaian berhasil disimpan & Notifikasi terkirim!");
+      alert("Penilaian berhasil disimpan!");
       setIsDialogOpen(false);
-      fetchAssignments(); // Refresh data
+      fetchData(); // Segarkan data tabel
     } catch (error) {
       console.error("Gagal menyimpan penilaian:", error);
       alert("Terjadi kesalahan saat menyimpan data.");
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  // Format tanggal agar rapi
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return "Belum diatur";
-    return new Date(dateString).toLocaleString("id-ID", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
   };
 
   if (authLoading || isLoading) {
@@ -160,9 +143,9 @@ export default function AssessorAssessmentsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Tugas Penilaian</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Daftar Penilaian Asesi</h1>
         <p className="text-muted-foreground mt-1">
-          Daftar Asesi yang ditugaskan kepada Anda untuk dilakukan asesmen.
+          Berikan penilaian kompetensi kepada Asesi yang telah ditugaskan kepada Anda.
         </p>
       </div>
 
@@ -171,44 +154,47 @@ export default function AssessorAssessmentsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Nama Asesi</TableHead>
-              <TableHead>Skema & Tanggal Ujian</TableHead>
-              <TableHead>Status & Hasil</TableHead>
+              <TableHead>Skema & Gelombang</TableHead>
+              <TableHead>Status Ujian</TableHead>
               <TableHead className="text-right">Aksi</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {assignments.length === 0 ? (
+            {assessments.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
-                  Belum ada Asesi yang ditugaskan kepada Anda.
+                  Belum ada jadwal Asesi yang ditugaskan kepada Anda.
                 </TableCell>
               </TableRow>
             ) : (
-              assignments.map((item) => (
+              assessments.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.asesiName}</TableCell>
                   <TableCell>
                     <div className="font-medium">{item.schemeTitle}</div>
-                    <div className="text-xs text-muted-foreground">{formatDate(item.scheduleDate)}</div>
+                    <div className="text-xs text-muted-foreground">{item.batchName}</div>
                   </TableCell>
                   <TableCell>
-                    {item.status === "dijadwalkan" && <Badge className="bg-purple-500">Menunggu Ujian</Badge>}
-                    {item.status === "selesai" && (
-                      <Badge variant="outline" className={item.finalResult === "Kompeten" ? "border-green-500 text-green-600 bg-green-50" : "border-red-500 text-red-600 bg-red-50"}>
-                        {item.finalResult === "Kompeten" ? <CheckCircle2 className="w-3 h-3 mr-1 inline" /> : <XCircle className="w-3 h-3 mr-1 inline" />}
-                        {item.finalResult}
+                    {item.status === "dijadwalkan" ? (
+                      <Badge className="bg-blue-500">Siap Dinilai</Badge>
+                    ) : (
+                      <Badge className={item.finalResult === "Kompeten" ? "bg-green-500" : "bg-red-500"}>
+                        Selesai ({item.finalResult})
                       </Badge>
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button 
-                      variant={item.status === "selesai" ? "secondary" : "default"} 
-                      size="sm"
-                      onClick={() => openGradingDialog(item)}
-                    >
-                      <ClipboardEdit className="h-4 w-4 mr-2" />
-                      {item.status === "selesai" ? "Lihat/Edit Hasil" : "Beri Nilai"}
-                    </Button>
+                    {item.status === "dijadwalkan" ? (
+                      <Button size="sm" asChild>
+                        <Link href={`/dashboard/assessments/${item.id}`}>
+                          <FileSignature className="h-4 w-4 mr-2" /> Tinjau & Nilai
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button variant="secondary" size="sm" asChild disabled>
+                        <span>Lihat Hasil</span>
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))
@@ -217,56 +203,60 @@ export default function AssessorAssessmentsPage() {
         </Table>
       </div>
 
-      {/* Modal / Dialog Penilaian Akhir */}
+      {/* Modal / Dialog Penilaian */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="sm:max-w-[450px]">
           <DialogHeader>
-            <DialogTitle>Berita Acara Penilaian Akhir</DialogTitle>
+            <DialogTitle>Keputusan Penilaian Asesi</DialogTitle>
             <DialogDescription>
-              Evaluasi untuk <strong>{selectedItem?.asesiName}</strong> pada skema {selectedItem?.schemeTitle}.
+              Pastikan Anda telah memeriksa seluruh bukti observasi dan kelengkapan dokumen Asesi sebelum memberikan keputusan akhir.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSaveGrading} className="space-y-6 pt-4">
-            
-            <div className="space-y-3">
-              <Label className="text-base">Rekomendasi Keputusan <span className="text-destructive">*</span></Label>
-              <div className="flex gap-4">
-                <Button
-                  type="button"
-                  variant={finalResult === "Kompeten" ? "default" : "outline"}
-                  className={`flex-1 ${finalResult === "Kompeten" ? "bg-green-600 hover:bg-green-700" : ""}`}
-                  onClick={() => setFinalResult("Kompeten")}
-                >
-                  <CheckCircle2 className="w-4 h-4 mr-2" /> Kompeten (K)
-                </Button>
-                <Button
-                  type="button"
-                  variant={finalResult === "Belum Kompeten" ? "destructive" : "outline"}
-                  className="flex-1"
-                  onClick={() => setFinalResult("Belum Kompeten")}
-                >
-                  <XCircle className="w-4 h-4 mr-2" /> Belum Kompeten (BK)
-                </Button>
+          
+          <div className="space-y-4 pt-2">
+            <div className="rounded-lg border bg-muted/50 p-4 space-y-3">
+              <div className="flex items-center gap-3 border-b pb-3">
+                <div className="bg-primary/10 p-2 rounded-full">
+                  <User className="w-5 h-5 text-primary" />
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Peserta Sertifikasi</div>
+                  <div className="font-bold text-base">{selectedAssessment?.asesiName}</div>
+                </div>
+              </div>
+              
+              <div>
+                <div className="text-xs text-muted-foreground mb-1">Skema Sertifikasi</div>
+                <div className="text-sm font-medium">{selectedAssessment?.schemeTitle}</div>
+              </div>
+              <div>
+                <div className="text-xs text-muted-foreground mb-1">ID Pendaftaran (Ref)</div>
+                <div className="text-xs font-mono bg-background p-1 border rounded">{selectedAssessment?.id}</div>
               </div>
             </div>
 
-            <div className="space-y-2 pt-2">
-              <Label htmlFor="notes">Catatan Tambahan (Opsional)</Label>
-              <Textarea 
-                id="notes" 
-                placeholder="Berikan umpan balik atau alasan atas keputusan di atas..." 
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="min-h-[100px]"
-              />
+            <div className="pt-2">
+              <p className="text-sm font-medium mb-3 text-center">Berdasarkan bukti yang terkumpul, Asesi dinyatakan:</p>
+              <div className="grid grid-cols-2 gap-3">
+                <Button 
+                  variant="outline" 
+                  className="border-green-500 text-green-600 hover:bg-green-50"
+                  disabled={isSubmitting}
+                  onClick={() => handleGrade("Kompeten")}
+                >
+                  <CheckCircle className="w-4 h-4 mr-2" /> Kompeten
+                </Button>
+                <Button 
+                  variant="outline" 
+                  className="border-red-500 text-red-600 hover:bg-red-50"
+                  disabled={isSubmitting}
+                  onClick={() => handleGrade("Belum Kompeten")}
+                >
+                  <XCircle className="w-4 h-4 mr-2" /> Belum Kompeten
+                </Button>
+              </div>
             </div>
-
-            <div className="flex justify-end pt-4 border-t">
-              <Button type="submit" disabled={isSubmitting || !finalResult}>
-                {isSubmitting ? "Menyimpan..." : "Kirim Hasil Penilaian"}
-              </Button>
-            </div>
-          </form>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
